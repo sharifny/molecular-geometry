@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Molecular Geometry Explorer</title>
+<style>
+  :root{
+    --bg:#0f1420;
+    --panel:#161d2e;
+    --accent:#5fb4ff;
+    --accent2:#ffcf5f;
+    --text:#e8edf6;
+    --muted:#8d99b3;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    overflow:hidden;
+  }
+  #app{
+    display:flex;flex-direction:column;height:100%;
+  }
+  header{
+    padding:14px 18px 8px;text-align:center;flex-shrink:0;
+  }
+  header h1{margin:0;font-size:1.3rem;font-weight:600;letter-spacing:.3px;}
+  header p{margin:4px 0 0;color:var(--muted);font-size:.85rem;}
+  #stage{
+    position:relative;flex:1;min-height:0;
+  }
+  #canvas-holder{position:absolute;inset:0;cursor:grab;}
+  #canvas-holder:active{cursor:grabbing;}
+  #labels{
+    position:absolute;top:14px;left:50%;transform:translateX(-50%);
+    text-align:center;pointer-events:none;
+  }
+  #shapeName{font-size:1.9rem;font-weight:700;color:var(--accent);text-shadow:0 2px 12px rgba(95,180,255,.35);}
+  #shapeSub{font-size:.95rem;color:var(--muted);margin-top:2px;}
+  #angleTag{
+    font-size:.8rem;color:var(--accent2);margin-top:4px;
+  }
+  footer{
+    flex-shrink:0;padding:14px 18px 18px;
+    display:flex;justify-content:center;gap:28px;flex-wrap:wrap;
+  }
+  .control{
+    background:var(--panel);border-radius:16px;padding:10px 16px;
+    display:flex;align-items:center;gap:12px;
+    box-shadow:0 4px 18px rgba(0,0,0,.25);
+  }
+  .control .lbl{font-size:.8rem;color:var(--muted);min-width:78px;}
+  .control button{
+    width:34px;height:34px;border-radius:50%;border:none;
+    background:#223049;color:var(--text);font-size:1.2rem;line-height:1;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;
+    transition:background .15s, transform .1s;
+  }
+  .control button:hover{background:#2d3f5f;}
+  .control button:active{transform:scale(.92);}
+  .control button:disabled{opacity:.3;cursor:not-allowed;}
+  .control .val{min-width:20px;text-align:center;font-size:1.1rem;font-weight:600;}
+  .legend{
+    position:absolute;bottom:10px;right:12px;font-size:.72rem;color:var(--muted);
+    display:flex;gap:14px;align-items:center;
+  }
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:4px;vertical-align:middle;}
+  .hint{
+    position:absolute;bottom:10px;left:12px;font-size:.72rem;color:var(--muted);
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Molecular Geometry Explorer</h1>
+    <p>Drag to rotate &middot; change bonding pairs &amp; lone pairs below</p>
+  </header>
+  <div id="stage">
+    <div id="canvas-holder"></div>
+    <div id="labels">
+      <div id="shapeName">Tetrahedral</div>
+      <div id="shapeSub">electron geometry: Tetrahedral</div>
+      <div id="angleTag">~109.5&deg;</div>
+    </div>
+    <div class="hint">drag / touch to rotate</div>
+    <div class="legend">
+      <span><span class="dot" style="background:#5fb4ff;"></span>bond</span>
+      <span><span class="dot" style="background:#ffcf5f;"></span>lone pair</span>
+    </div>
+  </div>
+  <footer>
+    <div class="control">
+      <span class="lbl">Bonding pairs</span>
+      <button id="bondMinus">&minus;</button>
+      <span class="val" id="bondVal">4</span>
+      <button id="bondPlus">&plus;</button>
+    </div>
+    <div class="control">
+      <span class="lbl">Lone pairs</span>
+      <button id="loneMinus">&minus;</button>
+      <span class="val" id="loneVal">0</span>
+      <button id="lonePlus">&plus;</button>
+    </div>
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+
+// ---------- VSEPR data ----------
+// Canonical unit-vector position sets, ordered so that preferred
+// lone-pair slots come at the END of the array (equatorial-first
+// for SN5, one-axial-pair-first for SN6).
+function positionsForSN(sn){
+  switch(sn){
+    case 2: return [
+      [1,0,0], [-1,0,0]
+    ];
+    case 3: return [
+      [1,0,0],
+      [Math.cos(2*Math.PI/3), Math.sin(2*Math.PI/3), 0],
+      [Math.cos(4*Math.PI/3), Math.sin(4*Math.PI/3), 0]
+    ];
+    case 4: {
+      const raw = [[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]];
+      return raw.map(norm);
+    }
+    case 5: return [
+      [0,0,1], [0,0,-1],                       // axial (kept longest)
+      [1,0,0],
+      [Math.cos(2*Math.PI/3), Math.sin(2*Math.PI/3), 0],
+      [Math.cos(4*Math.PI/3), Math.sin(4*Math.PI/3), 0]  // equatorial (lone pairs go here first)
+    ];
+    case 6: return [
+      [1,0,0], [-1,0,0], [0,1,0], [0,-1,0],    // "equatorial square"
+      [0,0,1], [0,0,-1]                         // axial pair (lone pairs go here first)
+    ];
+  }
+}
+function norm(v){
+  const l = Math.hypot(v[0],v[1],v[2]);
+  return [v[0]/l, v[1]/l, v[2]/l];
+}
+
+// which position-indices (by the arrays above) become lone pairs,
+// chosen to minimize lone-pair/lone-pair repulsion per standard VSEPR rules
+function lonePairIndices(sn, lp){
+  if (lp === 0) return [];
+  const key = sn+'-'+lp;
+  const table = {
+    '3-1':[2],
+    '4-1':[3],
+    '4-2':[2,3],
+    '5-1':[2],
+    '5-2':[2,3],
+    '5-3':[2,3,4],
+    '6-1':[4],
+    '6-2':[4,5]
+  };
+  return table[key] || [];
+}
+
+const NAMES = {
+  '2-0': ['Linear', '180°'],
+  '3-0': ['Trigonal Planar', '120°'],
+  '3-1': ['Bent', '~119°'],
+  '4-0': ['Tetrahedral', '109.5°'],
+  '4-1': ['Trigonal Pyramidal', '~107°'],
+  '4-2': ['Bent', '~104.5°'],
+  '5-0': ['Trigonal Bipyramidal', '90° / 120°'],
+  '5-1': ['Seesaw', '~90° / 120°'],
+  '5-2': ['T-Shaped', '~90°'],
+  '5-3': ['Linear', '180°'],
+  '6-0': ['Octahedral', '90°'],
+  '6-1': ['Square Pyramidal', '~90°'],
+  '6-2': ['Square Planar', '90°']
+};
+const ELECTRON_GEOM = {2:'Linear',3:'Trigonal Planar',4:'Tetrahedral',5:'Trigonal Bipyramidal',6:'Octahedral'};
+
+// ---------- state ----------
+let nBond = 4, nLone = 0;
+const MAX_SN = 6, MIN_BOND = 2, MAX_LONE = 3;
+
+function clampAfterChange(){
+  if (nBond < MIN_BOND) nBond = MIN_BOND;
+  if (nBond + nLone > MAX_SN) nLone = MAX_SN - nBond;
+  if (nLone < 0) nLone = 0;
+}
+
+// ---------- three.js setup ----------
+const holder = document.getElementById('canvas-holder');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+camera.position.set(0, 0, 6.2);
+
+const renderer = new THREE.WebGLRenderer({antialias:true, alpha:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+holder.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const dl = new THREE.DirectionalLight(0xffffff, 0.9);
+dl.position.set(4,6,5);
+scene.add(dl);
+const dl2 = new THREE.DirectionalLight(0x5fb4ff, 0.35);
+dl2.position.set(-5,-3,-4);
+scene.add(dl2);
+
+const group = new THREE.Group();
+scene.add(group);
+
+const BOND_LEN = 1.7;
+const LONE_LEN = 1.05;
+
+const centerMat = new THREE.MeshStandardMaterial({color:0xe8edf6, roughness:0.35, metalness:0.1});
+const bondAtomMat = new THREE.MeshStandardMaterial({color:0x5fb4ff, roughness:0.35, metalness:0.1});
+const stickMat = new THREE.MeshStandardMaterial({color:0x37435c, roughness:0.6});
+const loneMat = new THREE.MeshStandardMaterial({color:0xffcf5f, roughness:0.4, transparent:true, opacity:0.85});
+
+function buildCenter(){
+  const g = new THREE.SphereGeometry(0.42, 32, 32);
+  const m = new THREE.Mesh(g, centerMat);
+  group.add(m);
+}
+
+function buildStick(dir, length){
+  const g = new THREE.CylinderGeometry(0.07, 0.07, length, 16);
+  const m = new THREE.Mesh(g, stickMat);
+  m.position.copy(dir.clone().multiplyScalar(length/2));
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+  group.add(m);
+}
+
+function buildBondAtom(dir){
+  buildStick(dir, BOND_LEN);
+  const g = new THREE.SphereGeometry(0.34, 32, 32);
+  const m = new THREE.Mesh(g, bondAtomMat);
+  m.position.copy(dir.clone().multiplyScalar(BOND_LEN));
+  group.add(m);
+}
+
+function buildLonePair(dir){
+  // small double-lobe cloud, offset slightly off-axis so both lobes are visible
+  const perp = new THREE.Vector3(1,0,0);
+  if (Math.abs(dir.dot(perp)) > 0.9) perp.set(0,1,0);
+  const side = new THREE.Vector3().crossVectors(dir, perp).normalize().multiplyScalar(0.16);
+  const base = dir.clone().multiplyScalar(LONE_LEN);
+  [side, side.clone().negate()].forEach(off=>{
+    const g = new THREE.SphereGeometry(0.22, 20, 20);
+    const m = new THREE.Mesh(g, loneMat);
+    m.position.copy(base.clone().add(off));
+    group.add(m);
+  });
+  // faint connecting wisp
+  const lineMat = new THREE.MeshBasicMaterial({color:0xffcf5f, transparent:true, opacity:0.25});
+  const g2 = new THREE.CylinderGeometry(0.035, 0.035, LONE_LEN*0.8, 10);
+  const m2 = new THREE.Mesh(g2, lineMat);
+  m2.position.copy(dir.clone().multiplyScalar(LONE_LEN*0.4));
+  m2.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), dir);
+  group.add(m2);
+}
+
+function clearGroup(){
+  while(group.children.length){
+    const obj = group.children.pop();
+    obj.geometry && obj.geometry.dispose();
+    if (obj.material && !obj.material.isSharedGuard) obj.material.dispose ? null : null;
+  }
+}
+
+function rebuild(){
+  clampAfterChange();
+  const sn = nBond + nLone;
+  const positions = positionsForSN(sn);
+  const loneIdx = new Set(lonePairIndices(sn, nLone));
+
+  clearGroup();
+  buildCenter();
+
+  positions.forEach((p, i)=>{
+    const dir = new THREE.Vector3(p[0], p[1], p[2]).normalize();
+    if (loneIdx.has(i)){
+      buildLonePair(dir);
+    } else {
+      buildBondAtom(dir);
+    }
+  });
+
+  // labels
+  const key = sn+'-'+nLone;
+  const info = NAMES[key] || [ELECTRON_GEOM[sn]+' (base)', ''];
+  document.getElementById('shapeName').textContent = info[0];
+  document.getElementById('shapeSub').textContent = 'electron geometry: ' + ELECTRON_GEOM[sn];
+  document.getElementById('angleTag').innerHTML = info[1];
+
+  document.getElementById('bondVal').textContent = nBond;
+  document.getElementById('loneVal').textContent = nLone;
+  document.getElementById('bondMinus').disabled = nBond <= MIN_BOND;
+  document.getElementById('bondPlus').disabled = nBond + nLone >= MAX_SN || nBond >= MAX_SN;
+  document.getElementById('loneMinus').disabled = nLone <= 0;
+  document.getElementById('lonePlus').disabled = nBond + nLone >= MAX_SN || nLone >= MAX_LONE;
+}
+
+// ---------- controls ----------
+document.getElementById('bondMinus').onclick = ()=>{ nBond--; rebuild(); };
+document.getElementById('bondPlus').onclick  = ()=>{ nBond++; rebuild(); };
+document.getElementById('loneMinus').onclick = ()=>{ nLone--; rebuild(); };
+document.getElementById('lonePlus').onclick  = ()=>{ nLone++; rebuild(); };
+
+// ---------- drag to rotate ----------
+let dragging = false, lastX = 0, lastY = 0;
+let velX = 0.004, velY = 0.0015;
+
+function pointerDown(x,y){ dragging = true; lastX = x; lastY = y; }
+function pointerMove(x,y){
+  if (!dragging) return;
+  const dx = x - lastX, dy = y - lastY;
+  group.rotation.y += dx * 0.009;
+  group.rotation.x += dy * 0.009;
+  velX = dx * 0.0004;
+  velY = dy * 0.0004;
+  lastX = x; lastY = y;
+}
+function pointerUp(){ dragging = false; }
+
+holder.addEventListener('mousedown', e=>pointerDown(e.clientX, e.clientY));
+window.addEventListener('mousemove', e=>pointerMove(e.clientX, e.clientY));
+window.addEventListener('mouseup', pointerUp);
+
+holder.addEventListener('touchstart', e=>{ const t=e.touches[0]; pointerDown(t.clientX, t.clientY); }, {passive:true});
+holder.addEventListener('touchmove', e=>{ const t=e.touches[0]; pointerMove(t.clientX, t.clientY); }, {passive:true});
+holder.addEventListener('touchend', pointerUp);
+
+// ---------- resize ----------
+function resize(){
+  const w = holder.clientWidth, h = holder.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+// ---------- animation loop ----------
+function animate(){
+  requestAnimationFrame(animate);
+  if (!dragging){
+    group.rotation.y += velX;
+    group.rotation.x += velY;
+    velX *= 0.96;
+    velY *= 0.96;
+  }
+  renderer.render(scene, camera);
+}
+
+resize();
+rebuild();
+animate();
+
+})();
+</script>
+</body>
+</html>
